@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=70"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sow-generator"
+version = "0.1.0"
+description = "Enterprise multi-agent Statement of Work generation system"
+requires-python = ">=3.11"
+dependencies = [
+    "langchain-core>=1.9,<2",
+    "langchain-anthropic>=1.9,<2",
+    "langchain-text-splitters>=1.2,<2",
+    "langchain-chroma>=1.2,<2",
+    "chromadb>=1.5,<2",
+    "pypdf>=7.4,<8",
+    "python-docx>=1.2,<2",
+    "pydantic>=2.14,<3",
+    "pydantic-settings>=2.16,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9,<10",
+    "fpdf2>=2.8,<3",
+]
+
+[project.scripts]
+sow = "sow_generator.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "live_llm: calls the real Anthropic API (needs ANTHROPIC_API_KEY)",
+    "local_model: downloads and runs the local ONNX embedding model (needs SOW_RUN_MODEL_TESTS=1)",
+]
