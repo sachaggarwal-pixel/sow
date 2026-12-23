@@ -67,7 +67,10 @@ Suite after the fixes: 101 passed, 3 skipped, in 5 consecutive runs.
 
 | Item | Status | Evidence |
 | --- | --- | --- |
-| GitHub Actions workflow | Written; not yet run on GitHub | `.github/workflows/ci.yml` (YAML parsed; actions pinned to SHAs) |
-| Dockerfile | Written; not built (no Docker locally) | Wheel build of the package verified locally |
-| AWS setup script | Written; not run (you run it) | `infra/aws/setup.ps1`: parses with no errors; generated policies are valid JSON |
-| GitHub repository variables | To do (you) | `AWS_ROLE_ARN`, `AWS_REGION`, `ECR_REPOSITORY` |
+| GitHub Actions workflow | Live | Run 51277719950: tests (3.11, 3.13) passed; image pushed |
+| Docker image in ECR | Live | `sow-generator:<commit-sha>` in ap-south-1, single manifest, scanned |
+| AWS setup (OIDC provider, role, ECR) | Done | `infra/aws/setup.ps1` run twice (second run skipped existing resources) |
+| GitHub repository variables | Done | `AWS_ROLE_ARN`, `AWS_REGION`, `ECR_REPOSITORY` |
+| Image vulnerabilities | Open | First scan: 2 critical, 5 high, 6 medium, all in Debian base packages (perl, util-linux) |
+
+Issues found while going live, all fixed: PowerShell 5.1 stderr handling in `setup.ps1`; GitHub immutable OIDC subject format; provenance attestation index blocking ECR scans.

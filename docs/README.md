@@ -208,7 +208,15 @@ push / pull request ──> test (Python 3.11 + 3.13, pytest)
 docker run --rm -v sow-data:/data -e ANTHROPIC_API_KEY <registry>/sow-generator:<sha> kb status
 ```
 
-**Limitations:** the Docker build has not been run locally (Docker is not installed here); the first real check is the pipeline's own run. The local embedding model (79 MB) downloads on first use inside a container, because it is not baked into the image.
+**Status (2026-12-23): live.** AWS resources created, GitHub variables set, and the pipeline passes on `main` (tests on 3.11 and 3.13, image pushed to ECR and scanned).
+
+**Notes and limitations:**
+
+- The repo uses GitHub's *immutable* OIDC subject (`repo:<owner>@<id>/<repo>@<id>:ref:refs/heads/main`); `setup.ps1` reads this format from GitHub with the `gh` CLI.
+- Images are pushed as a single manifest (`provenance: false`) so ECR scan-on-push works and the lifecycle rule cannot break an image index.
+- The first scan found 2 critical and 5 high findings, all in Debian base-image packages (`perl`, `util-linux`), not in project code. Not yet fixed.
+- ECR basic scanning covers OS packages only, not Python libraries (that needs Amazon Inspector enhanced scanning, which is paid).
+- The local embedding model (79 MB) downloads on first use inside a container; it is not baked into the image.
 
 ## 7. Open questions
 
