@@ -22,7 +22,10 @@ param(
     [string]$GitHubRepo = "sachaggarwal-pixel/sow",
     [string]$Branch = "main",
     [string]$RoleName = "sow-github-ci",
-    [string]$EcrRepository = "sow-generator"
+    [string]$EcrRepository = "sow-generator",
+    # OIDC subject prefix GitHub puts in its tokens. Repos using immutable subjects send
+    # "repo:<owner>@<owner-id>/<repo>@<repo-id>"; read it with the GitHub CLI if not given.
+    [string]$SubjectPrefix = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -57,8 +60,22 @@ function Write-Json([string]$name, [string]$json) {
     return "file://$path"
 }
 
+if (-not $SubjectPrefix) {
+    $gh = (Get-Command gh -ErrorAction SilentlyContinue).Source
+    if (-not $gh -and (Test-Path "C:\Program Files\GitHub CLI\gh.exe")) { $gh = "C:\Program Files\GitHub CLI\gh.exe" }
+    if ($gh) {
+        $SubjectPrefix = & $gh api "repos/$GitHubRepo/actions/oidc/customization/sub" --jq ".sub_claim_prefix // empty" 2>$null
+    }
+    if (-not $SubjectPrefix) {
+        $SubjectPrefix = "repo:$GitHubRepo"
+        Write-Warning "Could not read the OIDC subject format from GitHub; assuming '$SubjectPrefix'. Pass -SubjectPrefix if the role cannot be assumed."
+    }
+}
+$subject = "${SubjectPrefix}:ref:refs/heads/${Branch}"
+
 $account = Invoke-Aws sts get-caller-identity --query Account --output text
 Write-Host "AWS account: $account   Region: $Region   Repo: $GitHubRepo ($Branch)"
+Write-Host "Trusted OIDC subject: $subject"
 
 # 1. GitHub OIDC provider (global, one per account)
 $providerArn = "arn:aws:iam::${account}:oidc-provider/token.actions.githubusercontent.com"
@@ -80,7 +97,7 @@ $trust = @"
     "Condition": {
       "StringEquals": {
         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": "repo:${GitHubRepo}:ref:refs/heads/${Branch}"
+        "token.actions.githubusercontent.com:sub": "$subject"
       }
     }
   }]
