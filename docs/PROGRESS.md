@@ -74,3 +74,11 @@ Suite after the fixes: 101 passed, 3 skipped, in 5 consecutive runs.
 | Image vulnerabilities | Open | First scan: 2 critical, 5 high, 6 medium, all in Debian base packages (perl, util-linux) |
 
 Issues found while going live, all fixed: PowerShell 5.1 stderr handling in `setup.ps1`; GitHub immutable OIDC subject format; provenance attestation index blocking ECR scans.
+
+## Web API on Lightsail (added 2026-12-23, ahead of Phase 10)
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| FastAPI app and login | Done | `tests/test_api.py`: 8 tests; local server smoke test with the real model |
+| Lightsail deploy script | Written | `infra/aws/deploy-lightsail.ps1` |
+| Persistent storage | Not done | Data is lost on each redeploy (known limitation) |

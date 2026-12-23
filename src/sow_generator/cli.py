@@ -102,7 +102,49 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("question_id")
     p.add_argument("answer")
     p.add_argument("--by", dest="answered_by", default=None, help="Defaults to the current OS user")
+    web = groups.add_parser("web", help="HTTP API server").add_subparsers(dest="command", required=True)
+    p = web.add_parser("serve", help="Run the API (needs SOW_WEB_USERNAME and SOW_WEB_PASSWORD_HASH)")
+    p.add_argument("--host", default="127.0.0.1", help="Use 0.0.0.0 inside a container")
+    p.add_argument("--port", type=int, default=8000)
+    p = web.add_parser("hash-password", help="Print a password hash for SOW_WEB_PASSWORD_HASH")
+    p.add_argument("--generate", action="store_true",
+                   help="Generate a random password, print it once with its hash")
     return parser
+
+
+def _web(settings: Settings, args) -> int:
+    from .api.auth import hash_password
+
+    if args.command == "hash-password":
+        if args.generate:
+            import secrets
+            password = secrets.token_urlsafe(18)
+            _out(f"Password (shown once, store it safely): {password}")
+        else:
+            password = getpass.getpass("New password (12+ characters): ")
+            if password != getpass.getpass("Repeat: "):
+                _out("ERROR: passwords do not match")
+                return EXIT_USAGE
+        try:
+            _out(f"SOW_WEB_PASSWORD_HASH={hash_password(password)}")
+        except ValueError as exc:
+            _out(f"ERROR: {exc}")
+            return EXIT_USAGE
+        return EXIT_OK
+    if args.command == "serve":
+        import uvicorn
+        from .api.app import create_app
+
+        try:
+            app = create_app(settings)
+        except RuntimeError as exc:
+            _out(f"ERROR: {exc}")
+            return EXIT_USAGE
+        # One worker: the JSON and Chroma stores are single-writer.
+        uvicorn.run(app, host=args.host, port=args.port, workers=1, proxy_headers=True,
+                    forwarded_allow_ips="*", log_level=settings.log_level.lower())
+        return EXIT_OK
+    return EXIT_USAGE
 
 
 def _out(text: str) -> None:
@@ -301,6 +343,8 @@ def main(argv: list[str] | None = None) -> int:
             return _kb(KnowledgeBase(settings), args)
         if args.group == "project":
             return _project(ProjectWorkspace(settings), args)
+        if args.group == "web":
+            return _web(settings, args)
         if args.group == "analyze":
             return _analyze(RequirementService(settings), args)
     except KeyError as exc:

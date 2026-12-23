@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     # above this size the run stops with a clear error instead.
     consolidation_max_chars: int = Field(default=400_000, ge=10_000)
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
+    # Web API login (sow web serve). Only a PBKDF2 hash is stored: sow web hash-password
+    web_username: str | None = None
+    web_password_hash: SecretStr | None = None
 
     @cached_property
     def knowledge_dir(self) -> Path:

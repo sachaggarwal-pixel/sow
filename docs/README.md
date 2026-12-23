@@ -97,8 +97,9 @@ sow/
 ├── docs/                       # README.md (this), agent.md, PROGRESS.md
 ├── Dockerfile, .dockerignore   # CLI image (non-root, data in /data, no secrets baked in)
 ├── .github/workflows/ci.yml    # CI/CD: tests -> Docker image -> Amazon ECR
-├── infra/aws/                  # one-time AWS setup script and ECR lifecycle policy
+├── infra/aws/                  # AWS setup, Lightsail deploy script, ECR lifecycle policy
 ├── src/sow_generator/
+│   ├── api/                    # FastAPI app (app.py) and HTTP Basic login (auth.py)
 │   ├── config.py               # Settings (env prefix SOW_)
 │   ├── logging_config.py       # JSON logging, AuditLog
 │   ├── cli.py                  # `sow kb | project | analyze ...` commands
@@ -218,6 +219,32 @@ docker run --rm -v sow-data:/data -e ANTHROPIC_API_KEY <registry>/sow-generator:
 - ECR basic scanning covers OS packages only, not Python libraries (that needs Amazon Inspector enhanced scanning, which is paid).
 - The local embedding model (79 MB) downloads on first use inside a container; it is not baked into the image.
 
+## 6b. Web API on AWS Lightsail
+
+**Decided (2026-12-23):** FastAPI with its interactive `/docs` page, one username and password, hosted on a Lightsail container service (`sow-agent`, power micro: 0.25 vCPU, 1 GB, $10/month) in `ap-south-1`. Deployed without a Claude key for now.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /health` | Public health check (`claude_configured` shows whether a key is set) |
+| `GET/POST /api/kb/documents`, `DELETE /api/kb/documents/{id}` | List, upload (PDF/DOCX + `doc_type`) and remove knowledge-base documents |
+| `GET /api/kb/search?q=` | Policy items and passages, with sources |
+| `GET /api/kb/policies`, `POST /api/kb/policies/extract`, `POST /api/kb/policies/{id}/review` | Policy items, Claude extraction, reviewer confirmation (reviewer = logged-in user) |
+| `GET /api/kb/checklist?format=json\|markdown` | SOP compliance checklist |
+| `GET/POST /api/projects`, `GET /api/projects/{id}` | Projects |
+| `POST /api/projects/{id}/inputs`, `DELETE .../inputs/{input_id}` | Upload project inputs (PDF, DOCX, TXT, MD, EML, MSG) |
+| `POST/GET /api/projects/{id}/analysis` | Run (needs Claude key) and read the requirement analysis |
+| `POST /api/projects/{id}/clarifications/{CLQ}/answer` | Record an answer as a traceable input |
+
+**Security:** every route except `/health` (including `/docs`) needs the login. The server refuses to start without `SOW_WEB_USERNAME` and `SOW_WEB_PASSWORD_HASH`, and only a salted PBKDF2 hash is stored. Uploads are size-limited, file names are sanitised, and files go to an isolated temp folder that is deleted after processing. Requests that change data run one at a time, because the stores are single-writer.
+
+**Deploy or redeploy:** `powershell -ExecutionPolicy Bypass -File infra\aws\deploy-lightsail.ps1` (deploys the image of the current commit and reads the login from `sow\.env`). It is run by hand, not by CI, because of the limitation below.
+
+**Limitations:**
+
+- **No persistent storage on Lightsail containers.** Each redeploy or restart starts with an empty knowledge base and no projects. This needs S3 sync or a move to ECS with EFS before real use.
+- Analysis runs inside the request; a long Claude analysis may outlast HTTP timeouts. Background jobs are planned for Phase 10.
+- A single shared login only, with no per-user accounts or roles.
+
 ## 7. Open questions
 
 1. Organisational inputs: SOPs, the SOW template, historical approved SOWs, the estimation methodology and governance documents (none supplied yet).
@@ -231,5 +258,6 @@ docker run --rm -v sow-data:/data -e ANTHROPIC_API_KEY <registry>/sow-generator:
 | Date | Change |
 | --- | --- |
 | 2026-12-21 | Research-assistant draft replaced by the SOW system architecture. Phase 1 implemented. |
+| 2026-12-23 | Web API (FastAPI, login) and Lightsail deployment script; model baked into the image; image now serves the API by default. |
 | 2026-12-23 | Fixes after the first demo run (test env isolation, embedding-model mismatch check, absolute index path). CI/CD added: GitHub Actions, Docker image, Amazon ECR via OIDC. |
 | 2026-12-23 | Phase 2 implemented: project workspaces, TXT/MD/EML/MSG inputs, Requirement Analysis Agent, clarification answers. Shared `llm.py` and `grounding.py` extracted from Phase 1. |
