@@ -95,6 +95,9 @@ jobs:
         with:
           context: .
           push: true
+          # Push a single image manifest (no attestation index): ECR scan-on-push only scans
+          # plain images, and the untagged-image lifecycle rule must not see index children.
+          provenance: false
           # Immutable tags: one per commit, never overwritten.
           tags: ${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${{ github.sha }}
           cache-from: type=gha
