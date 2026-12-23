@@ -1,89 +1,227 @@
-# Multi-Agent Research Assistant: Architecture
+# Enterprise SOW Generation System: Architecture
 
-> **Status:** Draft. Items marked **Decided** are agreed. Items marked **Proposed** or **Open** still need your sign-off.
-> Agent design (roles, prompts, flow and guardrails) lives in [agent.md](agent.md).
+> Agent designs are in [agent.md](agent.md). Phase status is in [PROGRESS.md](PROGRESS.md).
+> **Current state:** Phase 1 (SOP Knowledge Foundation) is approved. Phase 2 (Requirement Analysis) is implemented and awaiting approval. Phases 3–10 are not started.
 
 ## 1. Purpose
 
-A production-grade application that takes a research question and returns a cited report. Several AI agents work on it in turn: one plans the research, others carry it out, one writes the report and one reviews it.
+The system generates detailed, traceable Statements of Work that follow the organisation's own SOPs, SOW templates, estimation methods and governance rules, not generic templates. Inputs range from RFPs and BRDs to meeting notes and emails. Nine cooperating agents, orchestrated by LangGraph, turn those inputs into a reviewed DOCX.
 
-## 2. Decisions so far
+## 2. Technology decisions
 
-| Area | Choice | Status |
+| Area | Decision | Status |
 | --- | --- | --- |
-| Use case | Research and report assistant | Decided |
-| Agent orchestration | LangGraph | Decided |
-| Backend API | Django | Decided |
-| Frontend | React | Decided |
-| LLM provider | Pluggable per agent (OpenAI, Google Gemini or Anthropic Claude, through LangChain chat models) | Decided |
-| Way of working | You give each command; the assistant asks before acting | Decided |
+| Language | Python 3.11+ (developed on 3.13.14) | Decided |
+| LLM | Anthropic Claude through `langchain-anthropic`, default `claude-opus-5-5` | Decided |
+| Structured LLM output | Claude's native JSON-schema output (`with_structured_output(method="json_schema")`). Forced tool calling is rejected by current Claude models. | Decided |
+| Orchestration | LangGraph, supervisor pattern (Phase 8) | Decided |
+| Embeddings | Local ONNX `all-MiniLM-L6-v2` (Chroma's built-in model): no key, and documents stay on the machine. Swappable behind `embeddings.py`. | Decided (Phase 1) |
+| Vector store | Chroma (persistent, local) now; PostgreSQL + pgvector in Phase 10 | Decided |
+| Structured knowledge | `sop_policy.json` (versioned schema) now; PostgreSQL in Phase 10 | Decided (Phase 1) |
+| Document parsing | `pypdf` (PDF), `python-docx` (DOCX), standard library (TXT, MD, EML), `extract-msg` (Outlook MSG) | Decided |
+| Project inputs | One isolated workspace per project under `data/projects/<project-id>/` | Decided (Phase 2) |
+| Requirement IDs | Assigned by code: `OBJ` `STK` `PRC` `REQ` `ASM` `DEP` `AMB` `CNF` `GAP` `CLQ` + `-NNN`; inputs `IN-NNN` | Decided (Phase 2) |
+| Interface | CLI (`sow`) now; FastAPI in Phase 10, using the same service classes | Decided |
+| Observability | JSON logs and an audit log now; LangSmith, token and cost tracking later | Planned |
 
-## 3. High-level architecture (proposed)
-
-```
- React UI ──HTTP/JSON──▶ Django API ──▶ Database (runs, events, reports)
-    ▲                        │                    ▲
-    └──── progress stream ───┘                    │
-                                      Worker process (runs the LangGraph graph)
-                                                  │
-                         ┌────────────┬───────────┼────────────┐
-                         ▼            ▼           ▼            ▼
-                      Planner    Researchers    Writer      Reviewer
-                                      │
-                                Web search API
-                                      │
-                         LLM providers (OpenAI / Gemini / Claude)
-```
-
-| Layer | Responsibility | Status |
-| --- | --- | --- |
-| React UI | Submit questions, show live progress, display the final report with sources | Proposed |
-| Django API | Validate requests, create and list runs, stream progress, handle cancellation and authentication | Proposed |
-| Worker | Pick up queued runs and execute the agent graph outside the web request, so long runs don't time out | Proposed |
-| Agent core | A LangGraph graph of planner, researcher, writer and reviewer agents, independent of Django so it can be tested on its own | Proposed |
-| Database | Store runs, progress events, reports, sources and token usage | Open: SQLite for development, Postgres for production? |
-| Web search | Supplies sources to the researcher agents | Open: which provider (for example Tavily)? |
-
-## 4. Request lifecycle (proposed)
-
-1. The user submits a question; the API stores a run with status `queued`.
-2. A worker claims the run and sets it to `running`.
-3. The graph runs: plan, then research in parallel, then write, then review (with up to N revisions).
-4. Each step records a progress event, which the UI shows live.
-5. The run ends as `succeeded`, `failed` or `cancelled`, and the report and sources are saved.
-
-## 5. Non-functional requirements (proposed)
-
-- **Reliability:** LLM timeouts and retries, a cap on revisions, recovery of runs whose worker died.
-- **Cost control:** caps on sub-questions, concurrency and active runs; token usage recorded per run.
-- **Security:** API key authentication in production, no secrets in the repository (`.env`), input validation.
-- **Observability:** structured logs, a per-run event history, token usage per model.
-- **Testability:** the agent core tested with fake LLMs and fake search; API and worker tests.
-
-## 6. Project structure (proposed)
+## 3. Target architecture
 
 ```
-research-assistant/
-├── backend/
-│   ├── config/      # Django settings and URLs
-│   ├── agents/      # LangGraph agent core (no Django imports)
-│   ├── research/    # Django app: models, API views, worker
-│   └── tests/
-├── frontend/        # React app
-└── .env.example
+              ┌──────────────── CLI (now) / FastAPI (Phase 10) ────────────────┐
+              │                                                                │
+              ▼                                                                │
+   LangGraph Supervisor (Phase 8) ── shared typed state ── checkpointer        │
+      │                                                                        │
+      ├─ SOP Knowledge Agent ◀── KnowledgeBase / KnowledgeRetriever (Phase 1) ─┘
+      ├─ Requirement Analysis (Phase 2) ─ Validation ─ Human clarification
+      ├─ Solution Architect ─ Functional Scope ─ NFR ─ Estimation
+      ├─ SOW Writer ─ Quality Reviewer ─ (revise) ─ Human approval
+      └─ DOCX generation (organisation template)
+
+   Knowledge layer (Phase 1)
+   ├── Structured: sop_policy.json  (policy items, each with a verbatim quote and source)
+   ├── Unstructured: Chroma index    (chunks with document / page / section metadata)
+   ├── Registry: registry.json       (documents, hashes, versions)
+   └── Audit: audit.jsonl            (ingest, reject, extract, review, remove)
+
+   Project layer (Phase 2)
+   ├── project.json                  (inputs IN-001..., hashes, who provided them)
+   ├── inputs/                       (isolated copies; clarification answers are inputs too)
+   └── analysis/requirements_analysis.json + .md
 ```
+
+## 4. Phase 1 knowledge pipeline
+
+```
+file ─▶ validate ─▶ isolated copy ─▶ load (PDF/DOCX) ─▶ normalise ─▶ chunk ─▶ embed ─▶ Chroma
+         type by content,  data/knowledge/raw/   blocks with page   headers/footers  (section, page)
+         size, ZIP bomb    <doc-id>.<ext>         + section path     removed
+
+sow_template ─▶ headings ─▶ sow_section policy items (code, no LLM)
+SOP-type docs ─▶ Claude extraction ─▶ quote must appear verbatim in source ─▶ accepted | rejected
+policy items ─▶ human review (confirmed / rejected) ─▶ compliance checklist (code, no LLM)
+```
+
+## 4a. Phase 2 requirement analysis pipeline
+
+```
+project inputs ─▶ sections ─▶ Pass A (Claude, per section): stated items + verbatim quotes
+                                 └─ code: quote found? ─▶ explicit item with evidence | rejected
+               ─▶ Pass B (Claude, once): duplicates, conflicts, inferred, proposed, gaps, questions
+                                 └─ code: IDs valid? basis exists? policy_id real? no invented numbers?
+               ─▶ requirements_analysis.json + Markdown report
+answer CLQ-nnn ─▶ new clarification_answer input (who, when) ─▶ next run cites it; question not re-asked
+```
+
+- **Classification is enforced in code.** Explicit items need a verified quote. Inferred items need at least one valid explicit basis in `derived_from`. Proposed items are always labelled as suggestions. Inferred and proposed items, and inferred assumptions and dependencies, are marked `requires_business_confirmation`.
+- **No invented commitments.** A priority is kept only when its wording appears in the source; otherwise it is `To Be Confirmed`. An inferred or proposed item containing a number that appears in no input (for example "99.9%") is rejected.
+- **Gap analysis.** It runs against the Phase 1 SOP policy items (`required_field`, `sow_section`). A gap that cites an unknown `policy_id` is rejected. Without an SOP, gaps are labelled analyst suggestions.
+- **No silent truncation.** If the consolidation prompt exceeds `SOW_CONSOLIDATION_MAX_CHARS` (400,000), the run stops with a clear error.
+- **Failure handling.** A failed section is recorded and the run continues. If consolidation fails, the extracted items are kept and a warning is recorded.
+
+### Guarantees (both phases)
+
+- **No fabricated policy.** A policy item exists only if its verbatim quote is found in the source section. Proposals that fail the check are stored as rejected extractions for review and are never used. Every item starts as `pending_confirmation`. With no SOP ingested, retrieval and the checklist warn instead of substituting generic content.
+- **Traceability.** Every chunk and policy item carries its document ID, file name, document type, page (PDF) and section path.
+- **Untrusted content isolation.** Document text is wrapped in escaped `<document>` tags, and the system prompt tells the model to treat it as data. Output is checked against a schema and then against the source text. Commands in documents are never executed.
+- **Versioning.** Each document ID comes from its content hash. Re-ingesting identical content is a no-op. A new version with the same file name and type replaces the old one, along with its chunks, policies and raw copy. Review decisions survive re-extraction of unchanged items.
+- **File safety.** Only `.pdf` and `.docx` are accepted, and the extension must match the content. The size limit is 25 MB, and DOCX files get a ZIP-bomb guard. Encrypted PDFs, legacy `.doc` files and scanned (text-less) PDFs are rejected with a clear message. Path containment is enforced for stored files.
+- **Secrets.** `ANTHROPIC_API_KEY` is read from the environment or `.env` (gitignored) as a `SecretStr`, and is never logged.
+
+## 5. Project structure
+
+```
+sow/
+├── pyproject.toml              # package, pinned dependency ranges, `sow` command
+├── .env.example                # variable names only
+├── docs/                       # README.md (this), agent.md, PROGRESS.md
+├── Dockerfile, .dockerignore   # CLI image (non-root, data in /data, no secrets baked in)
+├── .github/workflows/ci.yml    # CI/CD: tests -> Docker image -> Amazon ECR
+├── infra/aws/                  # one-time AWS setup script and ECR lifecycle policy
+├── src/sow_generator/
+│   ├── config.py               # Settings (env prefix SOW_)
+│   ├── logging_config.py       # JSON logging, AuditLog
+│   ├── cli.py                  # `sow kb | project | analyze ...` commands
+│   ├── llm.py                  # Claude structured-output client (shared)
+│   ├── grounding.py            # sections, untrusted-text wrapping, quote checks (shared)
+│   └── knowledge/
+│       ├── models.py           # Pydantic models
+│       ├── validation.py       # file and path validation
+│       ├── loaders.py          # PDF/DOCX → blocks
+│       ├── normalize.py        # text cleanup, quote-match form
+│       ├── chunking.py         # (section, page) chunks
+│       ├── embeddings.py       # embedding factory (local ONNX)
+│       ├── vector_store.py     # Chroma index
+│       ├── storage.py          # registry + policy store (atomic JSON)
+│       ├── policy_extractor.py # Claude extraction + grounding; template structure
+│       ├── retrieval.py        # hybrid structured + semantic retrieval
+│       ├── checklist.py        # compliance checklist (JSON/Markdown)
+│       └── service.py          # KnowledgeBase facade
+│   ├── projects/               # Phase 2: project workspace and input registry
+│   │   ├── models.py
+│   │   └── workspace.py
+│   └── requirements/           # Phase 2: Requirement Analysis Agent
+│       ├── models.py           # records + Pass A/B schemas
+│       ├── prompts.py
+│       ├── analyzer.py         # two passes + code validation
+│       ├── report.py           # Markdown report
+│       └── service.py          # run / load / answer
+├── tests/                      # 101 tests; fixtures generated at test time
+└── data/                       # gitignored runtime data
+```
+
+## 6. Running
+
+```powershell
+cd sow
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+copy .env.example .env            # add ANTHROPIC_API_KEY to use extract-policy
+
+.\.venv\Scripts\sow.exe kb ingest C:\path\to\sops --type sop
+.\.venv\Scripts\sow.exe kb ingest C:\path\to\SOW-Template.docx --type sow_template
+.\.venv\Scripts\sow.exe kb ingest C:\path\to\past-sows --type historical_sow
+.\.venv\Scripts\sow.exe kb status
+.\.venv\Scripts\sow.exe kb extract-policy
+.\.venv\Scripts\sow.exe kb review APR-xxxxxxxxxx --status confirmed --reviewer "Jane Doe"
+.\.venv\Scripts\sow.exe kb search "who approves the SOW" --type sop
+.\.venv\Scripts\sow.exe kb checklist --format md --output out\checklist.md
+.\.venv\Scripts\sow.exe kb remove doc-xxxxxxxxxxxxxxxx
+```
+
+Requirement analysis:
+
+```powershell
+.\.venv\Scripts\sow.exe project create acme-portal --name "ACME Supplier Portal"
+.\.venv\Scripts\sow.exe project add-input acme-portal C:\path\to\BRD.docx --type brd --provided-by "Client PM"
+.\.venv\Scripts\sow.exe project add-input acme-portal C:\path\to\emails --type email
+.\.venv\Scripts\sow.exe analyze run acme-portal
+.\.venv\Scripts\sow.exe analyze show acme-portal --output out\analysis.md
+.\.venv\Scripts\sow.exe analyze answer acme-portal CLQ-002 "PDF and XML are both required." --by "Client PM"
+.\.venv\Scripts\sow.exe analyze run acme-portal      # re-run with the answer included
+```
+
+Input types: `rfp`, `rfi`, `brd`, `frd`, `technical`, `meeting_notes`, `email`, `description`, `other`. Formats: PDF, DOCX, TXT, MD, EML, MSG.
+
+Document types: `sop`, `sow_template`, `historical_sow`, `guideline`, `estimation_methodology`, `governance`.
+
+Tests:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -rs                    # offline suite
+$env:SOW_RUN_MODEL_TESTS="1"; .\.venv\Scripts\python.exe -m pytest -rs   # + real local embedding model
+# The live Claude tests (policy extraction, requirement analysis) run automatically when ANTHROPIC_API_KEY is set.
+```
+
+## 6a. CI/CD (GitHub Actions -> Amazon ECR)
+
+**Decided (2026-12-23):** CI on GitHub Actions now; on `main`, build the CLI Docker image and push it to Amazon ECR in `ap-south-1`. Running the image on AWS (ECS Fargate, S3 or RDS storage) comes with the FastAPI server in Phase 10.
+
+```
+push / pull request ──> test (Python 3.11 + 3.13, pytest)
+                          │
+        pull request ─────┼──> docker-build (build only, no push)
+                          │
+        push to main ─────┴──> publish: OIDC sign-in ──> ECR login ──> build ──> push sow-generator:<commit-sha>
+```
+
+| Control | How |
+| --- | --- |
+| No AWS keys in GitHub | GitHub OIDC: short-lived tokens for IAM role `sow-github-ci` |
+| Who can assume the role | Only `repo:sachaggarwal-pixel/sow:ref:refs/heads/main` (pull requests and other branches cannot) |
+| What the role can do | Push and pull one ECR repository (`sow-generator`) and get an ECR login token; nothing else |
+| Image tags | One immutable tag per commit SHA; never overwritten |
+| Image security | Scan on push, AES-256 encryption, non-root user, `.env` and data excluded from the build |
+| Image retention | Untagged images expire after 7 days; the newest 30 are kept |
+| Supply chain | Every action pinned to a full commit SHA (version noted in a comment) |
+| Secrets in CI | None. `ANTHROPIC_API_KEY` is not given to CI, so the live Claude tests are skipped there |
+
+**One-time setup (you run these):**
+
+1. Run `powershell -ExecutionPolicy Bypass -File infra\aws\setup.ps1`. It needs IAM and ECR permissions, is safe to re-run, and prints three values at the end.
+2. On GitHub, open repo `sow` > Settings > Secrets and variables > Actions > **Variables**, and add `AWS_ROLE_ARN`, `AWS_REGION` (`ap-south-1`) and `ECR_REPOSITORY` (`sow-generator`) from the script's output.
+3. Commit and push to `main`. Until `AWS_ROLE_ARN` is set, only the tests run and publish is skipped.
+
+**Run the image** (from any machine logged in to ECR):
+
+```powershell
+docker run --rm -v sow-data:/data -e ANTHROPIC_API_KEY <registry>/sow-generator:<sha> kb status
+```
+
+**Limitations:** the Docker build has not been run locally (Docker is not installed here); the first real check is the pipeline's own run. The local embedding model (79 MB) downloads on first use inside a container, because it is not baked into the image.
 
 ## 7. Open questions
 
-1. Which web search provider should we use?
-2. Which database for production, and where will it be hosted?
-3. Which default model for each agent?
-4. How should we run the background worker: our own worker process, Celery + Redis, or something else?
-5. Who signs in, and how: an API key only, or user accounts?
-6. Where will we deploy (for example Render, Vercel, AWS or Azure)?
+1. Organisational inputs: SOPs, the SOW template, historical approved SOWs, the estimation methodology and governance documents (none supplied yet).
+2. Production database and hosting (Phase 10).
+3. Who may confirm policy items, and should confirmation need a named role? (Phase 1 records the reviewer name only.)
+4. Whether to enable Claude's server-side refusal fallback (needs a live key to verify through LangChain).
+5. Large projects: the consolidation pass is one non-streaming call with up to 16,000 output tokens; very large projects may need streaming or splitting (to verify with a live key).
 
 ## 8. Change log
 
 | Date | Change |
 | --- | --- |
-| 2026-12-21 | First draft from the initial decisions |
+| 2026-12-21 | Research-assistant draft replaced by the SOW system architecture. Phase 1 implemented. |
+| 2026-12-23 | Fixes after the first demo run (test env isolation, embedding-model mismatch check, absolute index path). CI/CD added: GitHub Actions, Docker image, Amazon ECR via OIDC. |
+| 2026-12-23 | Phase 2 implemented: project workspaces, TXT/MD/EML/MSG inputs, Requirement Analysis Agent, clarification answers. Shared `llm.py` and `grounding.py` extracted from Phase 1. |

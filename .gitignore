@@ -8,3 +8,7 @@ __pycache__/
 !.env.example
 # Ingested documents, vector index, extracted policy and audit logs stay local.
 data/
+
+# Build artefacts
+build/
+dist/

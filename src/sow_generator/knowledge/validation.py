@@ -1,19 +1,31 @@
 """Input file validation: type by content, size limits and path containment."""
 
 import zipfile
+from email.parser import BytesHeaderParser
 from pathlib import Path
 
 from .models import FileType
 
+# The SOP knowledge base accepts formal documents only.
 ALLOWED_EXTENSIONS: dict[str, FileType] = {".pdf": "pdf", ".docx": "docx"}
+# Project inputs also accept notes and emails.
+PROJECT_INPUT_EXTENSIONS: dict[str, FileType] = {
+    **ALLOWED_EXTENSIONS, ".txt": "txt", ".md": "md", ".eml": "eml", ".msg": "msg",
+}
+_OLE_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 
 
 class FileValidationError(ValueError):
     """The file must not be processed. The message is safe to show the user."""
 
 
-def validate_source_file(path: Path, max_bytes: int, max_docx_uncompressed_bytes: int) -> FileType:
-    """Check that `path` is a real PDF or DOCX within the size limits.
+def validate_source_file(
+    path: Path,
+    max_bytes: int,
+    max_docx_uncompressed_bytes: int,
+    allowed: dict[str, FileType] = ALLOWED_EXTENSIONS,
+) -> FileType:
+    """Check that `path` is a real file of an allowed type within the size limits.
 
     The extension must match the file's actual content, so a renamed file
     (for example a script saved as .pdf) is rejected.
@@ -28,10 +40,9 @@ def validate_source_file(path: Path, max_bytes: int, max_docx_uncompressed_bytes
         raise FileValidationError(
             f"{path.name}: legacy .doc files are not supported. Save it as .docx and retry."
         )
-    if suffix not in ALLOWED_EXTENSIONS:
-        allowed = ", ".join(sorted(ALLOWED_EXTENSIONS))
-        raise FileValidationError(f"{path.name}: unsupported file type. Allowed: {allowed}")
-    file_type = ALLOWED_EXTENSIONS[suffix]
+    if suffix not in allowed:
+        raise FileValidationError(f"{path.name}: unsupported file type. Allowed: {', '.join(sorted(allowed))}")
+    file_type = allowed[suffix]
 
     size = path.stat().st_size
     if size == 0:
@@ -41,12 +52,23 @@ def validate_source_file(path: Path, max_bytes: int, max_docx_uncompressed_bytes
             f"{path.name}: {size / 1_048_576:.1f} MB exceeds the {max_bytes / 1_048_576:.0f} MB limit"
         )
 
+    with path.open("rb") as fh:
+        head = fh.read(8192)
     if file_type == "pdf":
-        with path.open("rb") as fh:
-            if not fh.read(1024).lstrip().startswith(b"%PDF-"):
-                raise FileValidationError(f"{path.name}: content is not a PDF")
-    else:
+        if not head.lstrip().startswith(b"%PDF-"):
+            raise FileValidationError(f"{path.name}: content is not a PDF")
+    elif file_type == "docx":
         _check_docx(path, max_docx_uncompressed_bytes)
+    elif file_type == "msg":
+        if not head.startswith(_OLE_MAGIC):
+            raise FileValidationError(f"{path.name}: content is not an Outlook .msg file")
+    else:  # txt, md, eml are text
+        if b"\x00" in head:
+            raise FileValidationError(f"{path.name}: binary content in a text file")
+        if file_type == "eml":
+            headers = BytesHeaderParser().parsebytes(head)
+            if not any(headers.get(h) for h in ("From", "Subject", "Date", "Message-ID")):
+                raise FileValidationError(f"{path.name}: no email headers found (From/Subject/Date)")
     return file_type
 
 

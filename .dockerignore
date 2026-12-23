@@ -1,0 +1,14 @@
+# Keep secrets, local data and dev files out of the build context.
+.env
+.env.*
+!.env.example
+.venv/
+data/
+tests/
+docs/
+infra/
+.github/
+.git/
+**/__pycache__/
+*.egg-info/
+.pytest_cache/

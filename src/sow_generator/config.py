@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=300.0, gt=0)
     llm_max_retries: int = Field(default=2, ge=0)
     extraction_section_chars: int = Field(default=12000, ge=1000)
+    # Requirement analysis: the cross-document consolidation prompt is never silently truncated;
+    # above this size the run stops with a clear error instead.
+    consolidation_max_chars: int = Field(default=400_000, ge=10_000)
     anthropic_api_key: SecretStr | None = Field(default=None, validation_alias="ANTHROPIC_API_KEY")
 
     @cached_property
@@ -55,6 +58,10 @@ class Settings(BaseSettings):
         return self.knowledge_dir / "sop_policy.json"
 
     @property
+    def projects_dir(self) -> Path:
+        return self.data_dir / "projects"
+
+    @property
     def audit_log_path(self) -> Path:
         return self.data_dir / "audit" / "audit.jsonl"
 
@@ -63,5 +70,5 @@ class Settings(BaseSettings):
         return self.max_file_mb * 1024 * 1024
 
     def ensure_dirs(self) -> None:
-        for path in (self.raw_dir, self.chroma_dir, self.audit_log_path.parent):
+        for path in (self.raw_dir, self.chroma_dir, self.projects_dir, self.audit_log_path.parent):
             path.mkdir(parents=True, exist_ok=True)

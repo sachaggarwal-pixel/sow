@@ -20,7 +20,7 @@ DocumentType = Literal[
 ]
 DOCUMENT_TYPES: tuple[str, ...] = DocumentType.__args__  # type: ignore[attr-defined]
 
-FileType = Literal["pdf", "docx"]
+FileType = Literal["pdf", "docx", "txt", "md", "eml", "msg"]
 BlockKind = Literal["heading", "paragraph", "list_item", "table"]
 
 PolicyCategory = Literal[
@@ -56,7 +56,7 @@ class SourceLocation(BaseModel):
         if self.page is not None:
             parts.append(f"p. {self.page}")
         if self.section_path:
-            parts.append("§ " + " > ".join(self.section_path))
+            parts.append("section " + " > ".join(self.section_path))
         return ", ".join(parts)
 
 
